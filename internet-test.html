@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Leitungstest</title>
+<style>
+:root{color-scheme:light;--bg:#eef3f6;--fl:#fff;--tx:#10242f;--leise:#526772;--li:#c5d3da;--dl:#0a6fd6;--ul:#b4337a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d1b24;--fl:#142733;--tx:#e8f1f5;--leise:#98afbb;--li:#2b4453;--dl:#52b0ff;--ul:#ff79bb}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,sans-serif}
+main{max-width:46rem;margin:auto;padding:2rem 1rem}
+h1{font-size:2rem;margin:0}h2{font-size:1.2rem;margin:2rem 0 .5rem}
+p{color:var(--leise);margin:.3rem 0 1rem}
+.box{background:var(--fl);border:1px solid var(--li);border-radius:8px;padding:1rem}
+canvas{display:block;width:100%;height:180px}
+.werte{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:1rem;margin:1rem 0}
+.werte b{display:block;font-size:2.4rem;font-variant-numeric:tabular-nums;line-height:1.2}
+button{font:600 1rem system-ui;padding:.8rem 1.4rem;border:0;border-radius:6px;background:var(--dl);color:var(--bg);cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+dl{margin:0}dl div{display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0;border-bottom:1px solid var(--li)}
+dt{color:var(--leise)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+#start,#copy{margin-right:.5rem}#copy,#ipbtn{background:none;color:var(--tx);border:1px solid var(--li)}
+#ipbtn{font-size:.85rem;padding:.2rem .6rem;margin-top:.6rem}
+#urteil div{display:flex;justify-content:space-between;border-bottom:1px solid var(--li);padding:.3rem 0}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}td,th{padding:.4rem .2rem;border-bottom:1px solid var(--li)}td:first-child,th:first-child{text-align:left}
+</style>
+</head>
+<body>
+<main>
+<h1>Leitungstest</h1>
+<p>Miss Tempo und Reaktionszeit deiner Internetverbindung.</p>
+<div class="box">
+  <canvas id="c" aria-label="Verlauf der Messung"></canvas>
+  <div class="werte">
+    <div style="color:var(--dl)">Download<b id="dl">–</b>Mbit/s</div>
+    <div style="color:var(--ul)">Upload<b id="ul">–</b>Mbit/s</div>
+    <div>Ping<b id="ping">–</b>ms</div>
+    <div>Jitter (Schwankung)<b id="jit">–</b>ms</div>
+    <div>Ping beim Download<b id="last">–</b>ms</div>
+  </div>
+  <button id="start">Test starten</button><button id="copy" hidden>Ergebnis kopieren</button>
+  <p id="status" role="status">Der Test dauert etwa 20 Sekunden und verbraucht Datenvolumen, bei schnellen Leitungen mehrere hundert MB.</p>
+  <div id="urteil"></div>
+</div>
+<h2>Deine Verbindung</h2>
+<dl class="box" id="infos"></dl>
+<button id="ipbtn">IP-Adresse anzeigen</button>
+<h2>Letzte Messungen</h2>
+<div class="box"><table><thead><tr><th>Zeit</th><th>Download</th><th>Upload</th><th>Ping</th></tr></thead><tbody id="verlauf"></tbody></table><p>Bleibt nur in diesem Browser gespeichert. Werte in Mbit/s und ms.</p></div>
+<p>Gemessen wird gegen Server von Cloudflare. Den Anbieter ermittelt ipwho.is. Beide Dienste sehen dabei deine IP-Adresse.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id), CF='https://speed.cloudflare.com';
+const info={};
+function zeig(k,v){
+  if(!info[k]){const d=document.createElement('div');d.innerHTML='<dt></dt><dd></dd>';d.firstChild.textContent=k;$('infos').append(d);info[k]=d.lastChild}
+  info[k].textContent=v||'nicht verfügbar';
+}
+async function laden(){
+  zeig('Status',navigator.onLine?'Online':'Offline');
+  try{
+    const t=await (await fetch(CF+'/cdn-cgi/trace',{cache:'no-store'})).text();
+    const o=Object.fromEntries(t.trim().split('\n').map(z=>z.split('=')));
+    ip=o.ip;zeigIp();zeig('IP-Version',o.ip&&(o.ip.includes(':')?'IPv6':'IPv4'));
+    zeig('Land',o.loc);zeig('Testserver (Standortcode)',o.colo);
+    zeig('Protokoll',o.http);zeig('Verschlüsselung',o.tls);
+  }catch{zeigIp()}
+  try{
+    const j=await (await fetch('https://ipwho.is/')).json();
+    if(!j.success)throw 0;
+    zeig('Anbieter',j.connection.isp);zeig('Ungefährer Ort',j.city+', '+j.region);zeig('Zeitzone',j.timezone.id);
+  }catch{zeig('Anbieter')}
+  const n=navigator.connection;
+  if(n&&n.effectiveType)zeig('Browser-Schätzung',n.effectiveType.toUpperCase()+', ca. '+n.downlink+' Mbit/s');
+  const ua=navigator.userAgent;
+  zeig('Browser',/Edg/.test(ua)?'Edge':/Firefox/.test(ua)?'Firefox':/Chrome/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'Unbekannt');
+  zeig('Bildschirm',screen.width+' × '+screen.height);
+}
+let kurven={dl:[],ul:[]},ip='',offen=false,ergebnis='';
+function zeigIp(){zeig('IP-Adresse',ip&&(offen?ip:'versteckt'))}
+$('ipbtn').onclick=()=>{offen=!offen;zeigIp();$('ipbtn').textContent=offen?'IP-Adresse verstecken':'IP-Adresse anzeigen'};
+function lies(){try{return JSON.parse(localStorage.getItem('leitung'))||[]}catch{return[]}}
+function verlauf(){
+  const l=lies();$('verlauf').textContent='';
+  for(const z of l.length?l:[['Noch keine','–','–','–']]){const tr=$('verlauf').insertRow();z.forEach(v=>tr.insertCell().textContent=v)}
+}
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(ergebnis);$('status').textContent='Ergebnis kopiert.'}
+  catch{$('status').textContent=ergebnis}
+};
+verlauf();
+function male(){
+  const c=$('c'),x=c.getContext('2d');c.width=c.clientWidth;c.height=180;
+  const s=getComputedStyle(document.documentElement);
+  const max=Math.max(10,...kurven.dl,...kurven.ul)*1.15;
+  x.strokeStyle=s.getPropertyValue('--li');x.fillStyle=s.getPropertyValue('--leise');
+  for(let i=1;i<4;i++){const y=180-i*45;x.beginPath();x.moveTo(0,y);x.lineTo(c.width,y);x.stroke();x.fillText(Math.round(max*i/4)+' Mbit/s',2,y-3)}
+  for(const k in kurven){
+    x.strokeStyle=s.getPropertyValue('--'+k);x.lineWidth=3;x.beginPath();
+    kurven[k].forEach((v,i)=>x.lineTo(i/Math.max(1,kurven[k].length-1)*c.width,178-v/max*175));x.stroke();
+  }
+}
+async function ping(){
+  const z=[];
+  for(let i=0;i<11;i++){
+    const t=performance.now();
+    const r=await fetch(CF+'/__down?bytes=0&r='+Math.random(),{cache:'no-store'});
+    if(!r.ok)throw Error(r.status);
+    await r.arrayBuffer();
+    if(i)z.push(performance.now()-t);
+  }
+  const jit=z.slice(1).reduce((s,v,i)=>s+Math.abs(v-z[i]),0)/(z.length-1);
+  const p=[...z].sort((a,b)=>a-b)[5];
+  $('ping').textContent=Math.round(p);$('jit').textContent=Math.round(jit);
+  return p;
+}
+async function tempo(k){
+  const abbruch=new AbortController(),start=performance.now();
+  let bytes=0,wert=0,fehler;
+  const messen=()=>{wert=bytes*8/(performance.now()-start)/1000;$(k).textContent=wert.toFixed(1);kurven[k].push(wert);male()};
+  const takt=setInterval(messen,250),stopp=setTimeout(()=>abbruch.abort(),8000);
+  async function strom(){
+    let gr=100000;
+    while(!abbruch.signal.aborted){
+      if(k==='dl'){
+        const r=await fetch(CF+'/__down?bytes=25000000&r='+Math.random(),{signal:abbruch.signal,cache:'no-store'});
+        if(!r.ok)throw Error(r.status);
+        const l=r.body.getReader();
+        for(;;){const{done,value}=await l.read();if(done)break;bytes+=value.length}
+      }else{
+        const t=performance.now();
+        const r=await fetch(CF+'/__up',{method:'POST',body:new Blob([new Uint8Array(gr)]),signal:abbruch.signal});
+        if(!r.ok)throw Error(r.status);
+        bytes+=gr;
+        if(performance.now()-t<700)gr=Math.min(gr*2,8000000);
+      }
+    }
+  }
+  await Promise.all([1,2,3,4].map(()=>strom().catch(e=>{if(e.name!=='AbortError')fehler=e})));
+  clearInterval(takt);clearTimeout(stopp);
+  if(!bytes)throw fehler||Error('keine Daten');
+  messen();return wert;
+}
+$('start').onclick=async()=>{
+  $('start').disabled=true;kurven={dl:[],ul:[]};male();$('urteil').textContent='';
+  for(const i of ['dl','ul','ping','jit','last'])$(i).textContent='–';
+  $('copy').hidden=true;
+  try{
+    $('status').textContent='Ping wird gemessen …';const p=await ping();
+    $('status').textContent='Download läuft …';
+    const proben=[];let laeuft=true;
+    const unterLast=(async()=>{while(laeuft){await new Promise(f=>setTimeout(f,600));const t=performance.now();
+      try{await (await fetch(CF+'/__down?bytes=0&r='+Math.random(),{cache:'no-store'})).arrayBuffer();proben.push(performance.now()-t)}catch{}}})();
+    let d;try{d=await tempo('dl')}finally{laeuft=false}
+    await unterLast;
+    proben.sort((a,b)=>a-b);
+    $('last').textContent=proben.length?Math.round(proben[proben.length>>1]):'–';
+    $('status').textContent='Upload läuft …';const u=await tempo('ul');
+    $('status').textContent='Test abgeschlossen.';
+    for(const [name,ok] of [['Surfen und E-Mail',d>=2],['HD-Streaming',d>=5],['4K-Streaming',d>=25],['Videoanrufe',d>=4&&u>=3&&p<150],['Online-Spiele',d>=10&&p<=60]]){
+      const z=document.createElement('div');z.innerHTML='<span></span><span></span>';
+      z.firstChild.textContent=name;z.lastChild.textContent=ok?'✅ geeignet':'⚠️ eingeschränkt';$('urteil').append(z);
+    }
+    ergebnis=`Download ${d.toFixed(1)} Mbit/s, Upload ${u.toFixed(1)} Mbit/s, Ping ${Math.round(p)} ms`;
+    $('copy').hidden=false;
+    try{localStorage.setItem('leitung',JSON.stringify([[new Date().toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}),d.toFixed(1),u.toFixed(1),Math.round(p)],...lies()].slice(0,5)))}catch{}
+    verlauf();
+  }catch(e){
+    $('status').textContent='Der Test ist fehlgeschlagen. Prüfe deine Verbindung oder Werbeblocker und versuche es in einer Minute erneut.';
+  }
+  $('start').disabled=false;
+};
+addEventListener('online',()=>zeig('Status','Online'));
+addEventListener('offline',()=>zeig('Status','Offline'));
+addEventListener('resize',male);
+male();laden();
+</script>
+</body>
+</html>
